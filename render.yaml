@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: minecraft-mod-builder
+    runtime: docker
+    plan: free
+    healthCheckPath: /

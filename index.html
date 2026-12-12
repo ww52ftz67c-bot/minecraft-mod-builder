@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Minecraft Mod Builder</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101820;color:#eef4f7;font-family:Arial,sans-serif}
+main{max-width:760px;margin:6vh auto;padding:24px}
+.panel{background:#1b2a36;border:1px solid #334956;border-radius:16px;padding:26px}
+h1{margin-top:0;font-size:30px}
+p{color:#c1d0d9;line-height:1.5}
+.drop{border:2px dashed #527080;border-radius:12px;padding:26px;text-align:center;margin:20px 0;transition:.15s}
+.drop.drag{border-color:#53d18b;background:#203b35}
+input{max-width:100%}
+button,.download{display:inline-block;background:#53d18b;color:#082015;border:0;padding:13px 20px;border-radius:9px;font-weight:bold;cursor:pointer;text-decoration:none}
+button:disabled{opacity:.5;cursor:wait}
+.status{margin:18px 0;font-weight:bold}
+pre{white-space:pre-wrap;overflow:auto;background:#0a1117;padding:15px;border-radius:10px;max-height:350px;color:#c5e8d5}
+small{color:#91a7b5}
+.progress{height:12px;background:#0a1117;border-radius:99px;overflow:hidden;margin:12px 0}
+#bar{height:100%;width:0;background:#53d18b;transition:width .15s}
+#fileName{margin-top:10px;overflow-wrap:anywhere;color:#d9e7ee}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main><div class="panel">
+<h1>🧱 Minecraft Mod Builder</h1>
+<p>Выбери ZIP с исходниками Minecraft-мода. Сервис отправит архив на сервер, попробует собрать проект и выдаст JAR, если сборка пройдёт успешно.</p>
+
+<div class="drop" id="drop">
+  <input id="file" type="file" accept=".zip,application/zip">
+  <p>Можно выбрать ZIP кнопкой выше или перетащить архив сюда.</p>
+  <small>Максимальный размер: 100 МБ. Внутри должен быть build.gradle или build.gradle.kts.</small>
+  <div id="fileName"></div>
+</div>
+
+<button id="go" disabled>Загрузить и собрать</button>
+<div class="progress"><div id="bar"></div></div>
+<div class="status" id="status">Сначала выбери ZIP</div>
+<a id="download" class="download hidden">Скачать JAR</a>
+<h3>Лог загрузки и сборки</h3>
+<pre id="log">Ожидаю файл…</pre>
+<p><small>Важно: эта страница требует сервер с API /api/build и /api/job. Один HTML-файл не может запускать Gradle или собирать JAR самостоятельно. Загружай только доверенные проекты.</small></p>
+</div></main>
+
+<script>
+const fileInput = document.querySelector('#file');
+const go = document.querySelector('#go');
+const statusEl = document.querySelector('#status');
+const logEl = document.querySelector('#log');
+const downloadEl = document.querySelector('#download');
+const drop = document.querySelector('#drop');
+const fileName = document.querySelector('#fileName');
+const bar = document.querySelector('#bar');
+const MAX_SIZE = 100 * 1024 * 1024;
+
+function setFile(f) {
+  if (!f) return;
+  if (!f.name.toLowerCase().endsWith('.zip')) {
+    statusEl.textContent = 'Ошибка: выбери файл с расширением .zip';
+    fileInput.value = '';
+    go.disabled = true;
+    fileName.textContent = '';
+    return;
+  }
+  if (f.size > MAX_SIZE) {
+    statusEl.textContent = 'Ошибка: ZIP больше 100 МБ';
+    fileInput.value = '';
+    go.disabled = true;
+    fileName.textContent = '';
+    return;
+  }
+  fileName.textContent = `Выбран: ${f.name} (${(f.size/1024/1024).toFixed(2)} МБ)`;
+  statusEl.textContent = 'ZIP выбран. Нажми «Загрузить и собрать».';
+  logEl.textContent = 'Файл готов к отправке.';
+  go.disabled = false;
+  downloadEl.classList.add('hidden');
+  bar.style.width = '0%';
+}
+fileInput.addEventListener('change', () => setFile(fileInput.files[0]));
+
+['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => {
+  e.preventDefault(); drop.classList.add('drag');
+}));
+['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => {
+  e.preventDefault(); drop.classList.remove('drag');
+}));
+drop.addEventListener('drop', e => {
+  const f = e.dataTransfer.files[0];
+  if (!f) return;
+  try {
+    const dt = new DataTransfer(); dt.items.add(f); fileInput.files = dt.files;
+  } catch {}
+  setFile(f);
+});
+
+function readJsonResponse(responseText) {
+  try { return JSON.parse(responseText); }
+  catch { throw new Error('Сервер вернул не JSON. Проверь адрес API и серверную часть.'); }
+}
+
+go.addEventListener('click', () => {
+  const selected = fileInput.files[0];
+  if (!selected) { statusEl.textContent = 'Сначала выбери ZIP-файл'; return; }
+
+  go.disabled = true;
+  downloadEl.classList.add('hidden');
+  bar.style.width = '0%';
+  statusEl.textContent = 'Подготовка загрузки…';
+  logEl.textContent = `Файл: ${selected.name}\nРазмер: ${(selected.size/1024/1024).toFixed(2)} МБ`;
+
+  const fd = new FormData();
+  fd.append('file', selected);
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/build');
+  xhr.timeout = 10 * 60 * 1000;
+
+  xhr.upload.onprogress = e => {
+    if (e.lengthComputable) {
+      const percent = Math.round(e.loaded / e.total * 100);
+      bar.style.width = percent + '%';
+      statusEl.textContent = `Загрузка ZIP на сервер: ${percent}%`;
+      logEl.textContent = `Отправлено ${(e.loaded/1024/1024).toFixed(2)} из ${(e.total/1024/1024).toFixed(2)} МБ`;
+    }
+  };
+
+  xhr.onload = () => {
+    let d;
+    try { d = readJsonResponse(xhr.responseText); }
+    catch (err) { statusEl.textContent = err.message; logEl.textContent = xhr.responseText.slice(0,2000); go.disabled = false; return; }
+    if (xhr.status < 200 || xhr.status >= 300) {
+      statusEl.textContent = d.error || `Ошибка сервера: HTTP ${xhr.status}`;
+      logEl.textContent = d.log || xhr.responseText;
+      go.disabled = false; return;
+    }
+    if (!d.id) {
+      statusEl.textContent = 'Сервер принял ответ, но не вернул ID задачи.';
+      logEl.textContent = xhr.responseText;
+      go.disabled = false; return;
+    }
+    statusEl.textContent = `ZIP загружен. Задача ${d.id} добавлена в очередь.`;
+    logEl.textContent = 'Загрузка завершена. Ожидаю результат сборки…';
+    pollJob(d.id);
+  };
+
+  xhr.onerror = () => {
+    statusEl.textContent = 'Не удалось подключиться к серверу. Проверь, запущен ли backend и доступен ли /api/build.';
+    logEl.textContent = 'Ошибка сети. Если страница открыта как file://, запусти её через веб-сервер и настрой API.';
+    go.disabled = false;
+  };
+  xhr.ontimeout = () => {
+    statusEl.textContent = 'Истекло время ожидания загрузки. Сервер мог не принять большой ZIP.';
+    logEl.textContent = 'Проверь лимит размера запроса и таймаут на backend / reverse proxy.';
+    go.disabled = false;
+  };
+  xhr.onloadend = () => {};
+  xhr.send(fd);
+});
+
+async function pollJob(id) {
+  try {
+    const response = await fetch('/api/job/' + encodeURIComponent(id));
+    const s = await response.json();
+    statusEl.textContent = 'Сборка: ' + (s.status || 'в процессе');
+    logEl.textContent = s.log || 'Сборка запускается…';
+    if (s.status === 'Success') {
+      downloadEl.href = '/api/job/' + encodeURIComponent(id) + '/download';
+      downloadEl.classList.remove('hidden');
+      downloadEl.textContent = 'Скачать JAR';
+      go.disabled = false;
+      statusEl.textContent = 'Сборка завершена успешно!';
+    } else if (s.status === 'Failed') {
+      go.disabled = false;
+      statusEl.textContent = 'Сборка завершилась с ошибкой. Смотри лог.';
+    } else {
+      setTimeout(() => pollJob(id), 2500);
+    }
+  } catch (e) {
+    statusEl.textContent = 'Не удалось проверить статус сборки: ' + e.message;
+    go.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
